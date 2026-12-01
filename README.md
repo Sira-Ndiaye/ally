@@ -18,11 +18,12 @@ while you work. Linux, macOS and Windows.
 - **Answers.** When a session asks a question or a permission, Ally pops up with the
   options. Answer there; your terminal keeps its focus.
 - **Tasks.** Personal todos, and your Jira tickets if you want them, in one list or in an
-  urgent × important matrix. Drag a task to another square to change its priority or due date.
+  urgent × important matrix. Filter by your company's own Jira statuses. Drag a task to
+  another square to change its priority or due date.
 - **Plan with Claude.** One click opens a terminal with Claude already briefed on the
   ticket, in the right repository.
-- **Projects.** Progress of Jira epics, labels or your own checklists, with a board you can
-  open on claude.ai.
+- **Projects.** Progress of Jira epics, labels or your own checklists. Update board has
+  Claude bring any claude.ai artifact up to date: a page, Doc, Slides or Whiteboard.
 - **Usage.** Today's tokens and replies, and, if you turn it on, your plan's 5-hour and
   weekly limits.
 
@@ -53,6 +54,8 @@ It uses no Claude tokens. Companies that block app sign-in can use an API token 
 ## Privacy
 
 - No telemetry, nothing running in the background against Jira or Anthropic.
+- Update board and Plan with Claude send the projects or ticket concerned to Claude, through
+  your own Claude Code, only when you press them.
 - Tokens are encrypted with your system keychain. Ally's data in `~/.ally` is readable by
   your account only.
 - Plan limits are opt-in: only then does Ally read Claude Code's login, to ask Anthropic

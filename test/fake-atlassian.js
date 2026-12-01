@@ -5,6 +5,14 @@
 const http = require('http');
 const crypto = require('crypto');
 
+// Atlassian's default view of a ticket, whatever fields were asked for.
+function compact(i) {
+  const { parent, issuelinks, ...f } = i.fields;
+  const s = f.status || {};
+  return { ...i, fields: { ...f, status: { name: s.name, statusCategory: { name: s.statusCategory?.name } },
+    ...(f.assignee ? { assignee: { displayName: f.assignee.displayName } } : {}) } };
+}
+
 function fakeAtlassian({ scopes = 'read:me read:account offline_access read:jira:agent-interface search:jira:agent-interface write:jira:agent-interface', issues = [], deny = false } = {}) {
   const state = { calls: [], codes: new Map(), access: new Set(), refresh: new Set(), clients: new Set(), registered: [], expire: false, issues };
   const server = http.createServer(async (req, res) => {
@@ -75,7 +83,10 @@ function fakeAtlassian({ scopes = 'read:me read:account offline_access read:jira
       switch (op) {
         case 'getAccessibleAtlassianResources': return text({ resources: [{ id: 'cloud-1', url: 'https://acme.atlassian.net', name: 'acme' }] });
         case 'atlassianUserInfo': return text({ accountId: 'me' });
-        case 'searchJiraIssuesUsingJql': return text({ issues: state.issues, isLast: true });
+        case 'searchJiraIssuesUsingJql': return text({ issues: a.view === 'full' ? state.issues : state.issues.map(compact), isLast: true });
+        case 'listJiraStatuses': return text({ mode: 'project', statuses: [{ id: '2', name: 'Dev testing', category: 'indeterminate' }, { id: '4', name: 'Terminé', category: 'done' }, { id: '1', name: 'À faire', category: 'new' }] });
+        case 'listJiraBoards': return text({ values: [{ id: 1, location: { projectKey: a.inputs.projectKeyOrId } }] });
+        case 'getJiraBoardConfig': return text({ columnConfig: { columns: ['1', '2', '4'].map((id) => ({ statuses: [{ id }] })) } });
         case 'listJiraIssueTransitions': return text({ transitions: [{ id: '31', name: 'Done', to: { name: 'Terminé', statusCategory: { key: 'done' } } }] });
         case 'transitionJiraIssue': return text({ status: 'Terminé' });
         case 'watchJiraIssue': return text({ watching: a.inputs.action !== 'unwatch' });

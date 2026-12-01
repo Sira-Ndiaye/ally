@@ -67,7 +67,7 @@ test('each request Ally makes has its MCP tool; anything else is refused', () =>
   assert.deepStrictEqual(A.route('PUT', '/rest/api/3/issue/AC-1', { fields: { priority: { name: 'High' } } }), { tool: 'editJiraIssue', args: { issueIdOrKey: 'AC-1', fields: { priority: { name: 'High' } } }, write: 'edit' });
   assert.equal(A.route('DELETE', '/rest/api/3/issue/AC-1/watchers?accountId=me').args.inputs.action, 'unwatch');
   assert.equal(A.route('POST', '/rest/api/3/issue/AC-1/watchers', 'me').args.inputs.action, 'watch');
-  assert.deepStrictEqual(A.route('GET', '/rest/api/3/issue/AC-1?fields=summary,status').args, { issueIdOrKey: 'AC-1', fields: ['summary', 'status'], fieldsByKeys: true, responseContentFormat: 'markdown' });
+  assert.deepStrictEqual(A.route('GET', '/rest/api/3/issue/AC-1?fields=summary,status').args, { name: 'getJiraIssue', inputs: { issueIdOrKey: 'AC-1', fields: ['summary', 'status'], responseContentFormat: 'markdown' }, view: 'full' });
   assert.equal(A.route('GET', '/rest/api/3/issue/createmeta/AC/issuetypes').args.name, 'listJiraProjectIssueTypesMetadata');
   assert.equal(A.route('GET', '/rest/api/3/issue/createmeta/AC/issuetypes/10003').args.inputs.issueTypeId, '10003');
   assert.equal(A.route('DELETE', '/rest/api/3/issue/AC-1'), null);
@@ -88,7 +88,7 @@ test('Ally\'s Jira code runs unchanged through the sign-in: search, moves, follo
     assert.equal(cfg.flaggedField, '');
     const s = await J.search(fetch, cfg);
     assert.deepStrictEqual(s.tickets.map((t) => [t.key, t.cat, t.watching, t.url]), [['AC-1', 'doing', true, 'https://acme.atlassian.net/browse/AC-1']]);
-    assert.equal(f.state.calls.find((c) => c.name === 'searchJiraIssuesUsingJql').args.cloudId, 'cloud-1');
+    assert.equal(f.state.calls.find((c) => c.args.name === 'searchJiraIssuesUsingJql').args.cloudId, 'cloud-1');
     assert.deepStrictEqual(await J.transitions(fetch, cfg, 'AC-1'), [{ id: '31', name: 'Done', to: 'Terminé', cat: 'done' }]);
     await J.transition(fetch, cfg, 'AC-1', '31');
     await J.watch(fetch, cfg, 'AC-1', false);
@@ -127,4 +127,17 @@ test('the refresh token is stored encrypted, the live connection never; status s
   assert.deepStrictEqual([C.status(back).auth, C.status(back).write], ['oauth', false]);
   assert.equal(C.status({ ...back, scopes: 'read:jira:agent-interface write:jira:agent-interface' }).write, true);
   assert.deepStrictEqual([C.status({ site: 's', email: 'e', token: 't', labels: [] }).auth, C.status({ site: 's', token: 't', labels: [] }).write], ['token', true]);
+});
+
+// Without view: 'full' the fake, like Atlassian, drops the category key, parent and assignee id:
+// every ticket then counted as To Do, and epic and label projects stayed at 0.
+test('through the sign-in, tickets keep their category, parent and assignee, and workflows are read', async () => {
+  const f = await fakeAtlassian({ issues: [{ key: 'AC-2', fields: { summary: 'Retry', status: { id: '4', name: 'Terminé', statusCategory: { key: 'done', name: 'Terminé' } }, parent: { key: 'AC-1' }, assignee: { accountId: 'me', displayName: 'Ada' }, labels: ['mvp2'] } }] });
+  try {
+    const cfg = { ...(await signedIn(f)), accountId: 'me' };
+    const [t] = (await J.projectSearch(fetch, cfg, 'parent in (AC-1)')).tickets;
+    assert.deepStrictEqual([t.cat, t.parent, t.status, t.assignee.me], ['done', 'AC-1', 'Terminé', true]);
+    assert.equal((await J.search(fetch, cfg)).tickets[0].assignee.me, true);
+    assert.deepStrictEqual(await J.workflow(fetch, cfg, 'AC'), [{ name: 'À faire', cat: 'todo' }, { name: 'Dev testing', cat: 'doing' }, { name: 'Terminé', cat: 'done' }]);
+  } finally { await f.close(); }
 });

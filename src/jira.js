@@ -234,7 +234,50 @@ async function projectSearch(fetchImpl, cfg, jql) {
   return { tickets, more: true };
 }
 
+// A Jira project's own workflow: [{ name, cat }], in the order of its board's columns.
+// Statuses on no column (or a project with no board) follow, by category.
+async function workflow(fetchImpl, cfg, key) {
+  const r = await request(fetchImpl, cfg, 'GET', `/rest/api/3/project/${enc(key)}/statuses`);
+  // REST gives statuses per ticket type; Atlassian sign-in one list with `category`.
+  const all = new Map();
+  for (const s of Array.isArray(r) ? r.flatMap((t) => t.statuses || []) : r?.statuses || []) {
+    all.set(String(s.id), { name: s.name, cat: CAT[s.statusCategory?.key || s.category] || 'todo' });
+  }
+  let order = [];
+  try {
+    const boards = (await request(fetchImpl, cfg, 'GET', `/rest/agile/1.0/board?projectKeyOrId=${enc(key)}`))?.values || [];
+    // Boards of other projects can include this one's tickets: its own board comes first.
+    const board = boards.find((b) => b.location?.projectKey === key) || boards[0];
+    if (board) {
+      const c = await request(fetchImpl, cfg, 'GET', `/rest/agile/1.0/board/${enc(board.id)}/configuration`);
+      order = (c?.columnConfig?.columns || []).flatMap((x) => x.statuses || []).map((s) => String(s.id));
+    }
+  } catch {}
+  const at = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
+  const RANK = { todo: 0, doing: 1, done: 2 };
+  return [...all].sort(([a, x], [b, y]) => at(a) - at(b) || RANK[x.cat] - RANK[y.cat]).map(([, s]) => s);
+}
+
+// The workflows of the listed tickets' projects, most tickets first: [{ key, at, statuses }].
+// Kept a day, or until a ticket shows a status they do not have. One that cannot be read
+// is left as it was: the list still shows the statuses its tickets have.
+const DAY = 86400000;
+async function workflows(fetchImpl, cfg, tickets, known = [], now = Date.now()) {
+  const seen = new Map();
+  for (const t of tickets) {
+    const k = t.key.split('-')[0];
+    seen.set(k, [...(seen.get(k) || []), t]);
+  }
+  const keys = [...seen].sort((a, b) => b[1].length - a[1].length);
+  const out = await Promise.all(keys.map(async ([key, list]) => {
+    const w = known.find((x) => x.key === key);
+    if (w && now - w.at < DAY && list.every((t) => w.statuses.some((s) => s.name === t.status))) return w;
+    try { return { key, at: now, statuses: await workflow(fetchImpl, cfg, key) }; } catch { return w; }
+  }));
+  return out.filter(Boolean);
+}
+
 module.exports = {
   siteUrl, buildJql, priorityOf, initials, isBlocked, normalize, connect, search, JiraError, MAX,
-  transitions, transition, watch, editIssue, adfText, issueDetail, createIssue, projectSearch,
+  transitions, transition, watch, editIssue, adfText, issueDetail, createIssue, projectSearch, workflow, workflows,
 };

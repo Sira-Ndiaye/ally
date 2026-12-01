@@ -191,3 +191,33 @@ test('matrix drag: one PUT with the priority by name and the due date; nothing t
   await J.editIssue(f, cfg, 'ACME-1', {});
   assert.equal(f.calls.length, 2);
 });
+
+const ST = (id, name, key) => ({ id, name, statusCategory: { key } });
+const projectStatuses = [{ statuses: [ST('4', 'Terminé', 'done'), ST('2', 'Dev testing', 'indeterminate'), ST('9', 'Parked', 'new')] }, { statuses: [ST('1', 'À faire', 'new'), ST('2', 'Dev testing', 'indeterminate')] }];
+
+test('a workflow: the project\'s statuses, in its own board\'s column order', async () => {
+  const f = fakeFetch({
+    '/rest/api/3/project/ACME/statuses': [200, projectStatuses],
+    '/rest/agile/1.0/board': [200, { values: [{ id: 7, location: { projectKey: 'OTHER' } }, { id: 8, location: { projectKey: 'ACME' } }] }],
+    '/rest/agile/1.0/board/8/configuration': [200, { columnConfig: { columns: [{ statuses: [{ id: '1' }] }, { statuses: [{ id: '2' }] }, { statuses: [{ id: '4' }] }] } }],
+  });
+  assert.deepStrictEqual(await J.workflow(f, cfg, 'ACME'), [
+    { name: 'À faire', cat: 'todo' }, { name: 'Dev testing', cat: 'doing' }, { name: 'Terminé', cat: 'done' }, { name: 'Parked', cat: 'todo' }]);
+  // No board to read: by category.
+  const g = fakeFetch({ '/rest/api/3/project/ACME/statuses': [200, projectStatuses] });
+  assert.deepStrictEqual((await J.workflow(g, cfg, 'ACME')).map((s) => s.name), ['Parked', 'À faire', 'Dev testing', 'Terminé']);
+});
+
+test('workflows are kept a day, or until a ticket has a status they lack; a failure keeps the last', async () => {
+  const t = (status) => [{ key: 'ACME-1', status }];
+  const f = fakeFetch({ '/rest/api/3/project/ACME/statuses': [200, projectStatuses] });
+  const known = await J.workflows(f, cfg, t('Parked'), undefined, 1000);
+  assert.deepStrictEqual([known.length, known[0].key, known[0].at], [1, 'ACME', 1000]);
+  const n = f.calls.length;
+  assert.deepStrictEqual(await J.workflows(f, cfg, t('Parked'), known, 2000), known);
+  assert.equal(f.calls.length, n);
+  await J.workflows(f, cfg, t('New one'), known, 2000);
+  assert.ok(f.calls.length > n);
+  assert.deepStrictEqual(await J.workflows(fakeFetch({}), cfg, t('Parked'), known, 1000 + 2 * 86400000), known);
+  assert.deepStrictEqual(await J.workflows(fakeFetch({}), cfg, t('Parked')), []);
+});

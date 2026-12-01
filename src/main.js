@@ -13,6 +13,7 @@ const atlassian = require('./atlassian');
 const plan = require('./plan');
 const terminal = require('./terminal');
 const Projects = require('./projects');
+const artifact = require('./artifact');
 
 // Memory: no GPU acceleration. On Linux this is also what makes transparent windows reliable.
 app.disableHardwareAcceleration();
@@ -308,9 +309,11 @@ async function finishSignIn(id) {
   }
 }
 
+// Tickets kept by an older Ally can have wrong or missing statuses: they are read again.
+const CACHE_V = 2;
 function jiraCache() {
   const c = readJson(JIRA_CACHE, null);
-  return c && jiraCfg && c.site === jiraCfg.site ? c : { tickets: [], at: 0 };
+  return c && c.v === CACHE_V && jiraCfg && c.site === jiraCfg.site ? c : { tickets: [], at: 0 };
 }
 
 // Two refreshes at once share one search. A failed one keeps the last tickets shown.
@@ -320,7 +323,8 @@ function refreshJira() {
   jiraBusy = (async () => {
     try {
       const r = await jira.search(fetch, jiraCfg);
-      const c = { site: jiraCfg.site, at: Date.now(), tickets: r.tickets, more: r.more };
+      const workflows = await jira.workflows(fetch, jiraCfg, r.tickets, jiraCache().workflows);
+      const c = { v: CACHE_V, site: jiraCfg.site, at: Date.now(), tickets: r.tickets, more: r.more, workflows };
       writeJson(JIRA_CACHE, c);
       return c;
     } catch (e) {
@@ -370,7 +374,7 @@ on('copy', (_e, text) => copyText(String(text)));
 // ---- Projects: one search for every linked epic and label, when the tab opens or on refresh.
 function projectsCache(jql) {
   const c = readJson(PROJECTS_CACHE, null);
-  return c && jiraCfg && c.site === jiraCfg.site && c.jql === jql ? c : { tickets: [], at: 0 };
+  return c && c.v === CACHE_V && jiraCfg && c.site === jiraCfg.site && c.jql === jql ? c : { tickets: [], at: 0 };
 }
 let projectsBusy = null;
 function refreshProjects(list) {
@@ -380,7 +384,7 @@ function refreshProjects(list) {
   const p = (async () => {
     try {
       const r = await jira.projectSearch(fetch, jiraCfg, jql);
-      const c = { site: jiraCfg.site, jql, at: Date.now(), tickets: r.tickets, more: r.more };
+      const c = { v: CACHE_V, site: jiraCfg.site, jql, at: Date.now(), tickets: r.tickets, more: r.more };
       writeJson(PROJECTS_CACHE, c);
       return c;
     } catch (e) {
@@ -430,7 +434,7 @@ async function planWith(item, change) {
   const skill = ticket ? plan.chooseSkill(skills, chosen.skill) : null;
   const args = plan.planArgs({ ticket, todo: ticket ? null : item, skill, folder });
   try {
-    terminal.open({ cwd: folder.dir, bin: terminal.findClaude(), args, title: args[args.indexOf('-n') + 1] });
+    openClaude(folder.dir, args);
   } catch (e) {
     return { ok: false, error: e.message };
   }
@@ -453,6 +457,12 @@ const logOut = (kind, value) => fs.appendFileSync(OPEN_LOG, JSON.stringify({ kin
 const openExternal = (href) => (OPEN_LOG ? logOut('open', href) : shell.openExternal(href));
 const copyText = (text) => (OPEN_LOG ? logOut('copy', text) : clipboard.writeText(text));
 
+function openClaude(cwd, args) {
+  const title = args[args.indexOf('-n') + 1];
+  if (OPEN_LOG) logOut('claude', { cwd, args });
+  else terminal.open({ cwd, bin: terminal.findClaude(), args, title });
+}
+
 // Links to tickets and to Atlassian's token page. Nothing but web links.
 on('open-url', (_e, url) => {
   try {
@@ -461,16 +471,48 @@ on('open-url', (_e, url) => {
   } catch {}
 });
 
-// ---- Update board: the projects and checklist items go to the clipboard, and the board
-// opens at #board~paste, where one paste saves them in the page's own storage. No Claude.
-handle('board:set', (_e, input) => {
+// ---- Update board: a Claude Code session brings the artifact up to date, whatever it is;
+// a project can have its own artifact too. Ally's own board (chosen by right-click, as an
+// address does not say what it is) needs no Claude: the projects and checklist items go to
+// the clipboard, and it opens at #board~paste, where one paste saves them in its storage.
+const boardPaste = () => !!prefs.boardUrl && prefs.boardPaste === true;
+handle('board:set', (_e, input, paste) => {
   const url = Projects.boardAddress(input);
-  if (!url) return { ok: false, error: 'Paste the board\'s address: https://claude.ai/artifact/…' };
-  savePrefs({ boardUrl: url });
-  return { ok: true, url };
+  if (!url) return { ok: false, error: 'Paste the artifact\'s address: https://claude.ai/artifact/…' };
+  savePrefs({ boardUrl: url, boardPaste: paste === true });
+  return { ok: true, url, paste: paste === true };
 });
-handle('board:update', (_e, projects, todos) => {
-  if (!prefs.boardUrl) return { ok: false, error: 'No board address yet.' };
+// Claude gets its own empty folder: the session reads titles other people wrote, so it
+// does not start where your files are.
+async function updateArtifact(url, projects, all, todos, name) {
+  const jql = Projects.jql(projects);
+  let t = { tickets: [], at: 0 };
+  if (jql) {
+    if (!jiraCfg) return { ok: false, error: 'Connect Jira first: these projects get their progress from it.' };
+    // One search for all the projects, so the Projects tab's own cache stays right.
+    t = await refreshProjects(all);
+    if (t.error) return { ok: false, error: `Jira could not be read, so nothing was sent: ${t.error}` };
+  }
+  const now = Date.now();
+  const args = artifact.artifactArgs({ url, projects, name, now, at: t.at, more: t.more, data: { tickets: t.tickets, todos, site: jql ? jiraCfg.site : '' } });
+  try {
+    const cwd = path.join(HOME, 'artifacts');
+    fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    openClaude(cwd, args);
+  } catch (e) {
+    return { ok: false, error: `Could not open a terminal: ${e.message}` };
+  }
+  return { ok: true, claude: true, projects: projects.length };
+}
+// id: one project, to update its own artifact.
+handle('board:update', (_e, projects, todos, id) => {
+  if (id || !boardPaste()) {
+    const all = Array.isArray(projects) ? projects : readJson(PROJECTS, []);
+    const list = all.filter((p) => !p.archived && (!id || p.id === id));
+    const url = Projects.boardAddress(id ? list[0]?.artifact : prefs.boardUrl);
+    if (!url || !list.length) return { ok: false, error: 'No artifact address yet.' };
+    return updateArtifact(url, list, all, Array.isArray(todos) ? todos : readJson(TODOS, []), id ? `update-${list[0].id}` : 'update-board');
+  }
   const data = Projects.boardData({
     projects: Array.isArray(projects) ? projects : readJson(PROJECTS, []),
     todos: Array.isArray(todos) ? todos : readJson(TODOS, []),
@@ -495,7 +537,7 @@ function initFeatures() {
 handle('init', () => (initFeatures(), { prefs, sessions, usage, nativeDrag, home: app.getPath('home'), todos: readJson(TODOS, []), jira: { ...jiraConfig.status(jiraCfg), ...jiraCache() }, ...initProjects() }));
 function initProjects() {
   const projects = readJson(PROJECTS, []);
-  return { projects, projectsData: projectsCache(Projects.jql(projects)), boardUrl: prefs.boardUrl || '' };
+  return { projects, projectsData: projectsCache(Projects.jql(projects)), boardUrl: prefs.boardUrl || '', boardPaste: boardPaste() };
 }
 on('move', (_e, x, y) => { if (win && Number.isFinite(x) && Number.isFinite(y)) win.setPosition(Math.round(x), Math.round(y)); });
 handle('focus', (_e, s) => (s && Number.isInteger(s.pid) && s.pid > 1 ? focusSession(s.pid, typeof s.cwd === 'string' ? s.cwd : '') : { ok: false, reason: 'Unknown session.' }));

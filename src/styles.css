@@ -155,6 +155,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .chip:hover .x { opacity: .7; }
 .chip .x:hover { opacity: 1; color: var(--crit); }
 .chip.add { border-style: dashed; }
+#fstatus .chip[aria-pressed=false] { text-decoration: line-through; }
 .labelform input { width: 84px; font: 600 10.5px var(--mono); background: rgba(255, 255, 255, .07); border: 1px solid var(--accent); color: var(--w-fg); border-radius: 10px; padding: 2px 8px; user-select: text; }
 #jrefresh.spin svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -266,9 +267,9 @@ button.sdot:hover { border-color: var(--w-fg); }
 .ptitle { font-weight: 600; }
 .pfield { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 6px; font: 10.5px var(--mono); color: var(--w-muted); }
 .pfield input[type=date] { color-scheme: dark; font: 11px var(--mono); }
-.pfoot { display: flex; gap: 12px; margin-top: 10px; font: 10.5px var(--mono); }
+.pfoot { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font: 10.5px var(--mono); }
 .pfoot .link { color: var(--accent); white-space: nowrap; }
-.pfoot .grow { flex: 1; }
+.pfoot .pboards { display: flex; gap: 12px; margin-left: auto; }
 #prefresh.spin svg { animation: spin 1s linear infinite; }
 .fopt { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .fopt input { flex: none; margin: 0; }

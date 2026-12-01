@@ -7,7 +7,8 @@
 //   4. the Tasks tab searches a stand-in Jira once when opened, and lists tickets and todos
 //   5. a ticket's right-click menu lists its allowed moves, and a move reaches Jira
 //   6. the Projects tab measures an epic from one Jira search and a checklist from its todos
-//   7. Update board asks for the board's address once, copies the projects and opens the board
+//   7. Update board asks for the board's address once, copies the projects and opens the board;
+//      another artifact, for all projects or one's own, is handed to Claude
 //   8. a logged-in Atlassian CLI pre-fills the Jira site and email (not on Windows)
 //   9. Sign in with Atlassian, against a stand-in: the browser step, the saved login, tickets through MCP
 // Exits 0 when everything passes. Linux needs a display (xvfb-run in CI).
@@ -93,6 +94,9 @@ function fakeJira() {
         ] }));
       }
       if (req.url === '/rest/api/3/issue/SMK-2' && req.method === 'PUT') { res.statusCode = 204; return res.end(); }
+      if (req.url === '/rest/api/3/project/SMK/statuses') {
+        return res.end(JSON.stringify([{ statuses: [['3', 'Terminé', 'done'], ['2', 'Dev testing', 'indeterminate'], ['1', 'À faire', 'new']].map(([id, name, key]) => ({ id, name, statusCategory: { key } })) }]));
+      }
       if (req.url !== '/rest/api/3/search/jql') { res.statusCode = 404; return res.end('{}'); }
       if (JSON.parse(body).jql.includes('parent in')) {
         return res.end(JSON.stringify({ isLast: true, issues: [
@@ -142,6 +146,18 @@ async function testTasks(wsUrl, jiraFake) {
     has(/P1.*Mine and late.*late.*SMK-1/) && has(/Blocked one.*SMK-2.*blocked/) && !rows.some((r) => /following/.test(r)), JSON.stringify(rows));
   check('a todo saved by Claude Meter shows as a personal task', has(/Old personal todo/), JSON.stringify(rows));
   await shot(wsUrl, 'tasks');
+  await evaluate(wsUrl, "document.querySelector('#fstatus .chip.add').click()");
+  const chips = JSON.parse(await evaluate(wsUrl, "JSON.stringify([...document.querySelectorAll('#fstatus .chip:not(.add)')].map((c) => c.firstChild.textContent))"));
+  check('the status chips are the project\'s own workflow, then the todos\'', JSON.stringify(chips) === JSON.stringify(['À faire', 'Dev testing', 'Terminé', 'To Do', 'In Progress', 'Done']), JSON.stringify(chips));
+  await shot(wsUrl, 'statuses');
+  await evaluate(wsUrl, "document.querySelector('#fstatus .chip.add').click(); document.querySelector('#fstatus [data-s=\"doing:dev testing\"]').click()");
+  const left = await evaluate(wsUrl, "[...document.querySelectorAll('#list .item')].map((li) => li.textContent).join('|')");
+  check('hiding Dev testing leaves out its tickets only', !/SMK-/.test(left) && /Old personal todo/.test(left), left);
+  await sleep(300);
+  let kept = {};
+  try { kept = JSON.parse(fs.readFileSync(path.join(TMP, '.ally', 'window.json'), 'utf8')).shownStatuses; } catch {}
+  check('the hidden status is remembered', kept && kept['doing:dev testing'] === false, JSON.stringify(kept));
+  await evaluate(wsUrl, "document.querySelector('#fstatus [data-s=\"doing:dev testing\"]').click()");
   await sleep(1500);
   check('no second search without a refresh', jiraFake.seen.filter((r) => r.path === '/rest/api/3/search/jql').length === 1);
   await testMatrix(wsUrl, jiraFake);
@@ -196,10 +212,46 @@ async function testBoard(wsUrl) {
   await evaluate(wsUrl, "document.getElementById('nclose').click(); document.getElementById('pform').hidden = true; document.getElementById('pboard').click()");
   await sleep(300);
   const title = await evaluate(wsUrl, "document.getElementById('pform').hidden ? '' : document.querySelector('#pform .ptitle').textContent");
+  check('Open board waits for an address', await evaluate(wsUrl, "document.getElementById('pbopen').hidden"));
   check('the first Update board asks for the board address', title === 'Board address', title);
   await evaluate(wsUrl, "document.querySelector('#pform input').value = 'https://claude.ai/artifact/SmokeBoard1#old'; document.getElementById('pform').requestSubmit()");
+  // A Claude Code session with the address and the numbers.
+  const claude = async (n) => { for (let i = 0; i < 20; i++) { const c = outs().filter((o) => o.kind === 'claude'); if (c.length >= n) return c[n - 1].value; await sleep(250); } return null; };
+  const all = await claude(1);
+  check('the artifact is handed to Claude with every project',
+    !!all && all.args[3] === 'update-board' && /https:\/\/claude\.ai\/artifact\/SmokeBoard1\n/.test(all.args[4]) && /Payments \(Jira epic SMK-100\): 1 of 2 done/.test(all.args[4]) && /Home office.*\(checklist\): 1 of 2 done/.test(all.args[4]) &&
+    path.basename(all.cwd) === 'artifacts' && fs.existsSync(all.cwd) && !all.args[4].includes('smoke-token'), JSON.stringify(all));
+  await sleep(300);
+  check('and nothing is copied or opened for it', !outs().some((o) => o.kind !== 'claude'), JSON.stringify(outs()));
+  await evaluate(wsUrl, "askArtifact(projects.find((p) => p.id === 'home-office')); document.querySelector('#pform input').value = 'https://example.com/x'; document.getElementById('pform').requestSubmit()");
+  await sleep(200);
+  const refused = await evaluate(wsUrl, "document.querySelector('#pform .jmsg').textContent");
+  check('an address that is not an artifact is refused', /^Paste the artifact/.test(refused), refused);
+  await evaluate(wsUrl, "document.querySelector('#pform input').value = 'https://claude.ai/artifact/SmokeDoc'; document.getElementById('pform').requestSubmit()");
+  await sleep(300);
+  await evaluate(wsUrl, "document.querySelectorAll('#plist .proj').forEach((li) => { if (li.textContent.includes('Home office')) li.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 })); })");
+  await sleep(200);
+  await shot(wsUrl, 'artifact-menu');
+  await evaluate(wsUrl, "[...document.querySelectorAll('button, [role=menuitem]')].find((b) => b.textContent.includes('Update its artifact with Claude')).click()");
+  const one = await claude(2);
+  check('a project\'s own artifact is updated with that project alone',
+    !!one && one.args[3] === 'update-home-office' && /artifact\/SmokeDoc/.test(one.args[4]) && !/Jira epic/.test(one.args[4]), JSON.stringify(one));
+
+  await evaluate(wsUrl, "document.getElementById('menu').hidden = true; document.getElementById('pbopen').hidden || document.getElementById('pbopen').click()");
+  await sleep(300);
+  check('Open board opens the artifact itself', outs().at(-1)?.value === 'https://claude.ai/artifact/SmokeBoard1', JSON.stringify(outs().at(-1)));
+  const past = outs().length;
+  await evaluate(wsUrl, "document.getElementById('nclose').click()");
+  await shot(wsUrl, 'open-board');
+
+  // Ally's own board, chosen by right-click: copied to paste, and no Claude.
+  await evaluate(wsUrl, "document.getElementById('pboard').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 }))");
+  await sleep(200);
+  await evaluate(wsUrl, "[...document.querySelectorAll('button, [role=menuitem]')].find((b) => b.textContent.includes('own board: paste')).click()");
+  await sleep(300);
+  await evaluate(wsUrl, "document.getElementById('pboard').click()");
   let out = [];
-  for (let i = 0; i < 20 && out.length < 2; i++) { await sleep(250); out = outs(); }
+  for (let i = 0; i < 20 && !out.some((o) => o.kind === 'open'); i++) { await sleep(250); out = outs().slice(past); }
   const copy = out.find((o) => o.kind === 'copy');
   const open = out.find((o) => o.kind === 'open');
   let env = null;
@@ -213,6 +265,7 @@ async function testBoard(wsUrl) {
   const note = await evaluate(wsUrl, "document.getElementById('ntext').textContent");
   check('the widget says what to do on the board', /^Copied 2 projects\. On the board, click the paste box and press (⌘V|Ctrl\+V)\.$/.test(note), note);
   await shot(wsUrl, 'board-notice');
+  check('and Claude is not opened for it', outs().filter((o) => o.kind === 'claude').length === 2);
 }
 
 // A stand-in acli in the throwaway home: the widget asks it, through the main process,
@@ -266,7 +319,7 @@ async function testSignIn(wsUrl, atl) {
     await sleep(250);
     rows = JSON.parse(await evaluate(wsUrl, "JSON.stringify([...document.querySelectorAll('#list .tk')].map((li) => li.textContent))"));
   }
-  check('tickets come through Atlassian\'s MCP server', rows.some((r) => r.includes('ACME-9') && r.includes('Signed-in ticket')) && atl.state.calls.some((c) => c.name === 'searchJiraIssuesUsingJql'), JSON.stringify(rows));
+  check('tickets come through Atlassian\'s MCP server', rows.some((r) => r.includes('ACME-9') && r.includes('Signed-in ticket')) && atl.state.calls.some((c) => c.args.name === 'searchJiraIssuesUsingJql' && c.args.view === 'full'), JSON.stringify(rows));
   await shot(wsUrl, 'signed-in');
 }
 

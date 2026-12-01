@@ -45,7 +45,7 @@ test('an epic project: its children, its due date, and the owner when followed',
     tk('CM-9', { labels: ['release'] }),
   ];
   const s = P.summarize({ kind: 'epic', epic: 'BIL-2', followed: true }, { tickets }, NOW);
-  assert.deepStrictEqual(s, { total: 3, done: 2, doing: 1, blocked: 1, due: '2027-01-09', health: 'blocked', found: true, title: 'Payments v2', owner: { name: 'Awa Kane', initials: 'AK' } });
+  assert.deepStrictEqual(s, { total: 3, done: 2, doing: 1, blocked: 1, due: '2027-01-09', statuses: [], health: 'blocked', found: true, title: 'Payments v2', owner: { name: 'Awa Kane', initials: 'AK' } });
   assert.equal(P.summarize({ kind: 'epic', epic: 'NOPE-1' }, { tickets }, NOW).found, false);
   assert.equal(P.summarize({ kind: 'epic', epic: 'BIL-2' }, { tickets }, NOW).owner, null);
 });
@@ -54,6 +54,13 @@ test('a label project: its tickets; due is its own, else the last open ticket\'s
   const tickets = [tk('A-1', { labels: ['rel'], due: '2026-11-28' }), tk('A-2', { labels: ['rel'], due: '2026-12-02', cat: 'done' }), tk('A-3', { labels: ['rel'], due: '2026-11-20', cat: 'doing' })];
   assert.equal(P.summarize({ kind: 'label', label: 'rel' }, { tickets }, NOW).due, '2026-11-28');
   assert.equal(P.summarize({ kind: 'label', label: 'rel', due: '2026-12-31' }, { tickets }, NOW).due, '2026-12-31');
+});
+
+test('tickets are counted per status, under Jira\'s own names', () => {
+  const tickets = [tk('A-1', { labels: ['rel'], status: 'Dev testing', cat: 'doing' }), tk('A-2', { labels: ['rel'], status: 'Terminé', cat: 'done' }), tk('A-3', { labels: ['rel'], status: 'Dev testing', cat: 'doing' })];
+  const s = P.summarize({ kind: 'label', label: 'rel' }, { tickets }, NOW);
+  assert.deepStrictEqual(s.statuses, [{ name: 'Dev testing', cat: 'doing', n: 2 }, { name: 'Terminé', cat: 'done', n: 1 }]);
+  assert.deepStrictEqual([s.done, s.total], [1, 3]);
 });
 
 test('a checklist project measures its own todos', () => {
@@ -95,11 +102,11 @@ test('creating an epic picks the epic type; a child ticket names its parent', as
 });
 
 test('a ticket reads the same from the REST search and from the connector', () => {
-  const fields = { summary: 'Retry', status: { statusCategory: { key: 'indeterminate' } }, labels: ['mvp2'], parent: { key: 'CM-1' }, duedate: '2026-11-20', assignee: { displayName: 'Awa Kane', accountId: 'me' } };
+  const fields = { summary: 'Retry', status: { name: 'Dev testing', statusCategory: { key: 'indeterminate' } }, labels: ['mvp2'], parent: { key: 'CM-1' }, duedate: '2026-11-20', assignee: { displayName: 'Awa Kane', accountId: 'me' } };
   const t = P.ticketOf({ key: 'CM-2', fields }, { accountId: 'me' });
-  assert.deepStrictEqual(t, { key: 'CM-2', summary: 'Retry', cat: 'doing', labels: ['mvp2'], parent: 'CM-1', due: '2026-11-20', blocked: false, assignee: { name: 'Awa Kane', initials: 'AK', me: true } });
+  assert.deepStrictEqual(t, { key: 'CM-2', summary: 'Retry', status: 'Dev testing', cat: 'doing', labels: ['mvp2'], parent: 'CM-1', due: '2026-11-20', blocked: false, assignee: { name: 'Awa Kane', initials: 'AK', me: true } });
   // A field left out is empty; the connector puts custom fields under customFields.
-  assert.deepStrictEqual(P.ticketOf({ key: 'CM-3', fields: {} }), { key: 'CM-3', summary: '', cat: 'todo', labels: [], parent: null, due: null, blocked: false, assignee: null });
+  assert.deepStrictEqual(P.ticketOf({ key: 'CM-3', fields: {} }), { key: 'CM-3', summary: '', status: '', cat: 'todo', labels: [], parent: null, due: null, blocked: false, assignee: null });
   assert.equal(P.ticketOf({ key: 'CM-4', fields: { customFields: { customfield_10021: [{ value: 'Impediment' }] } } }, { flaggedField: 'customfield_10021' }).blocked, true);
 });
 
@@ -145,6 +152,10 @@ test('the hash both sides compute survives db sorting the keys', () => {
 test('the board address is a claude.ai artifact link, kept without its #name', () => {
   assert.equal(P.boardAddress(' https://claude.ai/artifact/AbCdEf123_-x#board~paste '), 'https://claude.ai/artifact/AbCdEf123_-x');
   assert.equal(P.boardAddress('https://claude.ai/artifact/abc?x=1'), 'https://claude.ai/artifact/abc');
+  assert.equal(P.boardAddress('https://claude.ai/code/artifact/abc-1?x'), 'https://claude.ai/code/artifact/abc-1');
+  assert.equal(P.boardAddress('https://claude.ai/public/artifacts/abc-1'), 'https://claude.ai/public/artifacts/abc-1');
+  assert.equal(P.boardAddress('https://claude.ai:8443/artifact/abc'), '');
+  assert.equal(P.boardAddress('https://claude.ai/artifact/abc"$(x)'), '');
   assert.equal(P.boardAddress('http://claude.ai/artifact/abc'), '');
   assert.equal(P.boardAddress('https://evil.example/artifact/abc'), '');
   assert.equal(P.boardAddress('https://claude.ai/chat/abc'), '');

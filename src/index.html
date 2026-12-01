@@ -105,11 +105,7 @@
         <span class="grow"></span>
         <button class="ic" id="jrefresh" title="Refresh from Jira" aria-label="Refresh from Jira"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
       </div>
-      <div class="filters wrap" id="fstatus">
-        <button class="chip" aria-pressed="true" data-s="todo">To Do<span class="c"></span></button>
-        <button class="chip" aria-pressed="true" data-s="doing">In Progress<span class="c"></span></button>
-        <button class="chip" aria-pressed="false" data-s="done">Done<span class="c"></span></button>
-      </div>
+      <div class="filters wrap" id="fstatus" role="group" aria-label="Statuses"></div>
       <div class="filters wrap" id="fscope"></div>
       <div class="jstate" id="jstate"></div>
       <ul class="list" id="list"></ul>
@@ -124,9 +120,11 @@
       <div class="pfoot">
         <button class="link" id="pnew">+ New project</button>
         <button class="link" id="pfollow" title="Follow someone else's epic or label">Follow</button>
-        <span class="grow"></span>
         <button class="link" id="parch" hidden></button>
-        <button class="link" id="pboard" title="Copies your projects, then opens the board to paste them. Right-click for more.">Update board</button>
+        <span class="pboards">
+          <button class="link" id="pbopen" title="Opens your board or artifact in the browser" hidden>Open board ↗</button>
+          <button class="link" id="pboard" title="Updates your board or artifact with your projects. Right-click for more.">Update board</button>
+        </span>
       </div>
     </div>
   </div>

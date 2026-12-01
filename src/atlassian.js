@@ -207,13 +207,17 @@ async function sites(conn) {
 
 // ---- jira.js's requests, as MCP tools. Anything else is refused, so nothing slips through.
 const WRITES = new Set(['transition', 'watch', 'create', 'edit']);
+// The default (compact) view of a ticket drops the status category's key, the parent, the
+// links and the assignee's id, even when those fields are asked for: tickets need 'full'.
+// executeRead takes the view beside the inputs; inside them it is ignored.
+const read = (name, inputs, view) => ({ tool: 'executeRead', args: { name, inputs, ...(view ? { view } : {}) } });
 function route(method, path, body) {
   const u = new URL(path, 'https://x');
   const p = u.pathname;
   let m;
   if (method === 'GET' && p === '/rest/api/3/myself') return { tool: 'atlassianUserInfo', args: {} };
   if (method === 'GET' && p === '/rest/api/3/field') return { none: true };
-  if (method === 'POST' && p === '/rest/api/3/search/jql') return { tool: 'searchJiraIssuesUsingJql', args: { jql: body.jql, fields: body.fields, maxResults: body.maxResults, ...(body.nextPageToken ? { nextPageToken: body.nextPageToken } : {}) } };
+  if (method === 'POST' && p === '/rest/api/3/search/jql') return read('searchJiraIssuesUsingJql', { jql: body.jql, fields: body.fields, maxResults: body.maxResults, ...(body.nextPageToken ? { nextPageToken: body.nextPageToken } : {}) }, 'full');
   if ((m = /^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/.exec(p))) {
     const key = decodeURIComponent(m[1]);
     return method === 'GET'
@@ -231,8 +235,13 @@ function route(method, path, body) {
   }
   if (method === 'GET' && (m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(p))) {
     const fields = (u.searchParams.get('fields') || '').split(',').filter(Boolean);
-    return { tool: 'getJiraIssue', args: { issueIdOrKey: decodeURIComponent(m[1]), ...(fields.length ? { fields, fieldsByKeys: true } : {}), responseContentFormat: 'markdown' } };
+    return read('getJiraIssue', { issueIdOrKey: decodeURIComponent(m[1]), ...(fields.length ? { fields } : {}), responseContentFormat: 'markdown' }, 'full');
   }
+  if (method === 'GET' && (m = /^\/rest\/api\/3\/project\/([^/]+)\/statuses$/.exec(p))) {
+    return read('listJiraStatuses', { mode: 'project', projectKey: decodeURIComponent(m[1]) });
+  }
+  if (method === 'GET' && p === '/rest/agile/1.0/board') return read('listJiraBoards', { projectKeyOrId: u.searchParams.get('projectKeyOrId') });
+  if (method === 'GET' && (m = /^\/rest\/agile\/1\.0\/board\/(\d+)\/configuration$/.exec(p))) return read('getJiraBoardConfig', { boardId: Number(m[1]) });
   if (method === 'PUT' && (m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(p))) {
     return { tool: 'editJiraIssue', args: { issueIdOrKey: decodeURIComponent(m[1]), fields: body.fields }, write: 'edit' };
   }

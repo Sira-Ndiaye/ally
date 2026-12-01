@@ -67,8 +67,15 @@ installed and logged in, that form starts with its site and email; its token is 
 
 - One search lists your tickets, the ones assigned to you, at most 100. Done tickets stay
   for a week. Jira is read when you open the tab or press refresh, never in the background.
-- Status chips (To Do, In Progress, Done) and scope chips (Mine for your tickets, Personal
-  for your todos) filter the list. With no chip pressed in a row, that row does not filter.
+- Status chips are your Jira projects' own statuses, in the order of their board's columns.
+  Click one to hide or show its tickets (to leave out Dev testing, for example); right-click
+  for Only this one, Show all, or Show all but done. The choice is remembered and applies to
+  the matrix and the tab's count too. At first everything but done shows. Statuses with no task wait behind
+  the +N chip. Todos have To Do, In Progress and Done.
+- Each project's workflow is read with your tickets, then kept for a day, or until a ticket
+  has a status Ally has not seen.
+- Scope chips (Mine for your tickets, Personal for your todos) filter the list. With none
+  pressed, both show.
 - A ticket shows its priority, due date, and `blocked` when an open ticket blocks it or it
   is flagged. Click it to open it in Jira.
 - Click a todo's ring to move it from To Do to In Progress to Done.
@@ -115,6 +122,7 @@ epic, a Jira label, or a checklist of your own todos. Projects live in
 `~/.ally/projects.json`. Opening the tab, or pressing refresh, runs one Jira search for
 every linked epic and label; checklists need none.
 
+- Click an epic or label project to see how many tickets are in each of its Jira statuses.
 - Each card shows progress, the due date (the project's own, else the epic's, else the
   last open ticket's for a label) and a health: Done when everything is done, Blocked when
   an open item is blocked, At risk when past due with work left or due within a week with
@@ -123,11 +131,28 @@ every linked epic and label; checklists need none.
   Tasks too.
 - New project, or Follow for someone else's epic or label (the epic's assignee shows as
   its owner).
-- Right-click a project: Open its page, Edit checklist, Create a Jira epic for it (the
+- Right-click a project: Open its page, Set its own artifact, Edit checklist, Create a Jira epic for it (the
   epic, then one ticket under it for each open item), Link to an epic or label, Rename,
   Archive. Renaming keeps the project's page address.
 
-### The projects board on claude.ai
+### Update board: any artifact
+
+Press **Update board** and, the first time, give the address of an artifact on claude.ai
+(`https://claude.ai/artifact/…`): a web page, Doc, Slides, Design, Whiteboard, spreadsheet…
+Ally reads Jira once and opens Claude Code in a terminal with the address, each project's
+progress by Jira status, and its items. Claude looks at what kind of artifact it is, changes
+only what shows progress, and asks before changing what is there. An empty one gets a
+progress board. This uses your Claude plan. Claude Code needs artifact tools, and an artifact
+you may edit.
+
+When the address is Ally's own board (below), right-click Update board and choose **It is
+Ally's own board**: the projects are then copied for you to paste there, without Claude.
+
+A project can also have an artifact of its own: right-click it, **Set its own artifact**, then
+**Update its artifact with Claude**. **Open board** opens it in the browser. Right-click Update board to change
+its address. The terminal starts in `~/.ally/artifacts`, an empty folder.
+
+### Ally's projects board
 
 `board/` is a page for claude.ai: one board of all your projects (`#board`) and one view
 per project (`#<id>`), with its items in To do, In progress and Done.
@@ -139,7 +164,7 @@ per project (`#<id>`), with its items in To do, In progress and Done.
   board** in the Projects tab: Ally copies them to the clipboard and opens the board, where
   you click the paste box and press ⌘V (Ctrl+V). The page checks what was pasted and keeps
   it in its own storage, private to you, until the next update. No Claude, and nothing
-  written to Atlassian. Right-click Update board to open the board or change its address.
+  written to Atlassian.
 - On a project's view, Suggest the next step asks Claude (on your claude.ai usage) for one
   sentence. It is kept until that project's items change.
 

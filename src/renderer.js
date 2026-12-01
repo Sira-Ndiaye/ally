@@ -311,23 +311,25 @@ $('ask').ondblclick = async (e) => {
 // ---- tasks: Jira tickets and personal todos in one list
 const NEXT = { P1: 'P2', P2: 'P3', P3: 'P1' };
 const NEXT_STATE = { todo: 'doing', doing: 'done', done: 'todo' };
-const STATE_LABEL = { todo: 'To Do', doing: 'In Progress', done: 'Done' };
+const { STATE_LABEL } = Tasks;
 const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens';
 const saveTodos = () => window.meter.saveTodos(todos);
-const sel = { status: new Set(['todo', 'doing']), scope: new Set() };
+// shown: the statuses you chose to show or hide, remembered in prefs.
+const sel = { shown: {}, scope: new Set() };
+let allStatuses = false;
 let jiraState = { configured: false, labels: [] };
 // Jira tickets and Projects are optional, switched on in Settings.
 let features = { jira: false, projects: false, limits: false };
 let lastUsage = { limits: null, logs: null };
 const jiraOn = () => features.jira && jiraState.configured;
-let jira = { tickets: [], at: 0, error: '', more: false, loading: false };
+let jira = { tickets: [], workflows: [], at: 0, error: '', more: false, loading: false };
 let redating = -1;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 function applyJira(r) {
-  jira = { ...jira, tickets: r.tickets || [], at: r.at || 0, error: r.error || '', more: !!r.more };
+  jira = { ...jira, tickets: r.tickets || [], workflows: r.workflows || [], at: r.at || 0, error: r.error || '', more: !!r.more };
 }
 
 async function refreshTickets() {
@@ -348,6 +350,48 @@ function scopeChip(key, label, n) {
     renderTasks();
   };
   return c;
+}
+
+function setShown(patch) {
+  Object.assign(sel.shown, patch);
+  window.meter.savePrefs({ shownStatuses: sel.shown });
+  renderTasks();
+}
+
+// One chip per status of your Jira projects' own workflows. Pressed: its tasks show.
+// Statuses with nothing in them wait behind a "+N" chip, unless you hid them.
+function renderStatuses(items, matrix) {
+  const box = $('fstatus');
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.s : null;
+  box.replaceChildren();
+  // Without Jira the todos' three states always show. The matrix never has done tasks.
+  const all = Tasks.statuses(jiraOn() ? jira.workflows : [], items, sel).filter((s) => !matrix || s.cat !== 'done');
+  const used = all.filter((s) => !jiraOn() || s.n || sel.shown[s.key] === false);
+  for (const s of allStatuses ? all : used) {
+    const c = el('button', `chip ${s.cat}`, s.name);
+    c.dataset.s = s.key;
+    c.setAttribute('aria-pressed', s.on);
+    c.title = `${s.on ? 'Hide' : 'Show'} ${s.name} · right-click for more`;
+    c.appendChild(el('span', 'c', String(s.n)));
+    c.onclick = () => setShown({ [s.key]: !s.on });
+    c.oncontextmenu = (e) => openMenu(e, [[
+      { label: `Only ${s.name}`, run: () => setShown(Object.fromEntries(all.map((x) => [x.key, x.key === s.key]))) },
+      { label: s.on ? `Hide ${s.name}` : `Show ${s.name}`, run: () => setShown({ [s.key]: !s.on }) },
+      { label: 'Show all', run: () => setShown(Object.fromEntries(all.map((x) => [x.key, true]))) },
+      { label: 'Show all but done', run: () => { sel.shown = {}; setShown({}); } },
+    ]]);
+    box.appendChild(c);
+  }
+  if (all.length > used.length) {
+    const more = el('button', 'chip add', allStatuses ? 'Fewer' : `+${all.length - used.length}`);
+    more.dataset.s = '+';
+    more.title = allStatuses ? 'Only the statuses in use' : 'Statuses with no task';
+    more.setAttribute('aria-label', more.title);
+    more.setAttribute('aria-expanded', allStatuses);
+    more.onclick = () => { allStatuses = !allStatuses; renderTasks(); };
+    box.appendChild(more);
+  }
+  if (focused) [...box.children].find((c) => c.dataset.s === focused)?.focus();
 }
 
 function renderScopes(n) {
@@ -441,27 +485,23 @@ function renderTasks() {
   const now = Date.now();
   const items = [...(jiraOn() ? jira.tickets : []), ...Tasks.fromTodos(todos)];
   const n = Tasks.counts(items, sel);
-  document.querySelectorAll('#fstatus .chip').forEach((c) => {
-    c.setAttribute('aria-pressed', sel.status.has(c.dataset.s));
-    c.querySelector('.c').textContent = n.status[c.dataset.s];
-  });
   $('jrefresh').hidden = !jiraOn();
   $('jrefresh').classList.toggle('spin', jira.loading);
   renderScopes(n.scope);
   renderJiraState();
   const matrix = view === 'matrix';
-  document.querySelectorAll('#fstatus .chip').forEach((c) => { c.hidden = matrix; });
+  renderStatuses(items, matrix);
   document.querySelectorAll('#fview .seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === view));
   $('list').hidden = matrix;
   $('matrix').hidden = !matrix;
-  if (matrix) renderMatrix(Tasks.filter(items, { status: new Set(), scope: sel.scope }), now);
+  if (matrix) renderMatrix(Tasks.filter(items, sel), now);
   const L = $('list');
   L.replaceChildren();
   const rows = matrix ? [] : Tasks.sort(Tasks.filter(items, sel));
   if (!matrix && !rows.length) L.appendChild(el('li', 'empty', items.length ? 'Nothing matches these filters.' : 'Nothing to do. Add a task above.'));
   for (const t of rows) L.appendChild(t.kind === 'jira' ? ticketRow(t, now) : todoRow(t, now));
-  // The tab's count: my open tickets and open personal tasks.
-  const open = items.filter((t) => t.cat !== 'done' && (t.kind === 'todo' || t.assignee?.me)).length;
+  // The tab's count: my open tickets and open personal tasks, but for the statuses you hid.
+  const open = items.filter((t) => t.cat !== 'done' && Tasks.inStatus(t, sel) && (t.kind === 'todo' || t.assignee?.me)).length;
   $('openN').textContent = open;
   $('pT').textContent = '☐ ' + open;
 }
@@ -481,12 +521,6 @@ $('addf').onsubmit = (e) => {
   $('newd').value = Todos.isoDate(Date.now());
   saveTodos(); renderTasks();
 };
-document.querySelectorAll('#fstatus .chip').forEach((c) => {
-  c.onclick = () => {
-    if (sel.status.has(c.dataset.s)) sel.status.delete(c.dataset.s); else sel.status.add(c.dataset.s);
-    renderTasks();
-  };
-});
 $('jrefresh').onclick = refreshTickets;
 
 // ---- right-click menus
@@ -812,6 +846,8 @@ async function placeIn(t, quad) {
 }
 
 let boardUrl = '';
+let boardPaste = false;
+let updating = false;
 let showArchived = false;
 const openProjects = new Set();
 const saveProjects = () => window.meter.saveProjects(projects);
@@ -876,8 +912,10 @@ function projectCard(p, sum, now) {
 function projectDetail(p, sum) {
   const box = el('div', 'pdetail');
   if (p.kind !== 'checklist') {
-    const todo = sum.total - sum.done - sum.doing;
-    box.appendChild(el('div', 'pcounts', `${todo} to do · ${sum.doing} in progress · ${sum.blocked} blocked · ${sum.done} done`));
+    const flow = Tasks.statuses(jira.workflows, [], sel).map((s) => s.key);
+    const at = (s) => { const i = flow.indexOf(Tasks.statusKey(s)); return i < 0 ? flow.length : i; };
+    const by = [...sum.statuses].sort((a, b) => at(a) - at(b)).map((s) => `${s.n} ${s.name}`);
+    box.appendChild(el('div', 'pcounts', [...by, ...(sum.blocked ? [`⚠ ${sum.blocked} blocked by a link or flag`] : [])].join(' · ')));
     if (jiraOn()) {
       const a = el('button', 'link', 'Open in Jira ↗');
       a.onclick = () => window.meter.openUrl(p.kind === 'epic' ? `${jiraState.site}/browse/${p.epic}` : jqlUrl(`labels = "${p.label}" ORDER BY status`));
@@ -932,6 +970,7 @@ function renderProjects() {
   $('parch').textContent = showArchived ? '← Active projects' : `Archived (${archived})`;
   $('pnew').hidden = showArchived;
   $('pboard').hidden = showArchived || !projects.some((p) => !p.archived);
+  $('pbopen').hidden = $('pboard').hidden || !boardUrl;
   $('pfollow').hidden = showArchived || !jiraOn();
   $('prefresh').hidden = !jiraOn() || !linked();
   $('prefresh').classList.toggle('spin', pdata.loading);
@@ -1050,16 +1089,18 @@ $('pfollow').onclick = () => {
 };
 $('parch').onclick = () => { showArchived = !showArchived; renderProjects(); };
 
-// ---- Update board: Ally copies the projects and checklist items, the board opens, and
-// one paste there saves them. Claude is not involved.
+// ---- Update board: Claude updates the artifact in a terminal, whatever it is; a project can
+// have one of its own too. Ally's own board: Ally copies the projects and checklist items,
+// the board opens, and one paste there saves them, without Claude.
 const PASTE_KEY = /Mac/.test(navigator.platform) ? '⌘V' : 'Ctrl+V';
 function askBoardAddress(then) {
   showForm('Board address', [
     { id: 'url', label: 'Address', value: boardUrl, placeholder: 'https://claude.ai/artifact/…' },
   ], 'Save', async (v) => {
-    const r = await window.meter.boardSet(v.url);
+    const r = await window.meter.boardSet(v.url, boardPaste && Projects.boardAddress(v.url) === boardUrl);
     if (!r.ok) return r.error;
     boardUrl = r.url;
+    boardPaste = r.paste;
     renderProjects();
     if (then) setTimeout(then);
     return null;
@@ -1067,25 +1108,59 @@ function askBoardAddress(then) {
 }
 async function updateBoard() {
   if (!boardUrl) return askBoardAddress(updateBoard);
+  if (!boardPaste) return updateWithClaude('the board');
   const r = await window.meter.boardUpdate(projects, todos);
   if (!r.ok) return notice(r.error, { error: true });
   notice(`Copied ${r.projects} project${r.projects === 1 ? '' : 's'}. On the board, click the paste box and press ${PASTE_KEY}.`, { stay: true });
 }
+// The board, or with an id that project's own artifact.
+async function updateWithClaude(what, id) {
+  if (updating) return;
+  updating = true;
+  notice(`Opening a terminal to update ${what}…`, { stay: true });
+  const r = await window.meter.boardUpdate(projects, todos, id);
+  updating = false;
+  if (!r.ok) return notice(r.error, { error: true });
+  notice(`Claude is updating ${what} in a terminal. It asks there before changing anything.`);
+}
+function askArtifact(p) {
+  showForm(`Artifact of ${p.name}`, [
+    { id: 'url', label: 'Address', value: p.artifact || '', placeholder: 'https://claude.ai/artifact/…' },
+  ], 'Save', (v) => {
+    const url = Projects.boardAddress(v.url);
+    if (v.url && !url) return 'Paste the artifact\'s address: https://claude.ai/artifact/… Leave it empty for none.';
+    if (url) p.artifact = url; else delete p.artifact;
+    saveProjects(); renderProjects();
+    return null;
+  });
+}
 $('pboard').onclick = updateBoard;
+$('pbopen').onclick = () => window.meter.openUrl(boardPaste ? boardUrl + '#board' : boardUrl);
 $('pboard').oncontextmenu = (e) => {
   e.preventDefault();
   openMenu(e, [[
-    boardUrl ? { label: 'Open board', hint: '↗', run: () => window.meter.openUrl(boardUrl + '#board') } : { label: 'Open board', hint: 'no address yet', off: true },
     { label: boardUrl ? 'Change board address…' : 'Set board address…', run: () => askBoardAddress() },
+    ...(boardUrl ? [{ label: boardPaste ? 'Update it with Claude' : 'It is Ally\'s own board: paste, no Claude', run: async () => {
+      const r = await window.meter.boardSet(boardUrl, !boardPaste);
+      if (!r.ok) return notice(r.error, { error: true });
+      boardPaste = r.paste;
+      notice(boardPaste ? 'Update board now copies your projects for you to paste on the board.' : 'Update board now opens Claude, which updates the artifact.');
+    } }] : []),
   ]]);
 };
 $('prefresh').onclick = refreshProjects;
 
 function projectMenu(e, p) {
   const own = !p.followed;
-  const items = [
-    boardUrl ? { label: 'Open its page', hint: '↗', run: () => window.meter.openUrl(`${boardUrl}#${p.id}`) } : { label: 'Open its page', hint: 'set the board first', run: () => askBoardAddress() },
-  ];
+  const items = [];
+  // Only Ally's own board has a page for each project.
+  if (!boardUrl) items.push({ label: 'Open its page', hint: 'set the board first', run: () => askBoardAddress() });
+  else if (boardPaste) items.push({ label: 'Open its page', hint: '↗', run: () => window.meter.openUrl(`${boardUrl}#${p.id}`) });
+  if (p.artifact) {
+    items.push({ label: 'Open its artifact', hint: '↗', run: () => window.meter.openUrl(p.artifact) });
+    if (!p.archived) items.push({ label: 'Update its artifact with Claude', run: () => updateWithClaude(`the artifact of ${p.name}`, p.id) });
+  }
+  items.push({ label: p.artifact ? 'Change its artifact…' : 'Set its own artifact…', run: () => askArtifact(p) });
   if (p.kind === 'checklist') items.push({ label: 'Edit checklist', run: () => { openProjects.add(p.id); renderProjects(); setTimeout(() => $('cadd-' + p.id)?.focus()); } });
   if (own && p.kind === 'checklist' && jiraOn()) items.push(canWrite() ? { label: 'Create a Jira epic for it', run: () => createEpicFor(p) } : { label: 'Create a Jira epic for it', hint: 'needs write access', off: true });
   if (own && jiraOn()) items.push({ label: p.kind === 'checklist' ? 'Link to an epic or label…' : 'Link to another epic or label…', run: () => linkProject(p) });
@@ -1284,10 +1359,12 @@ window.meter.init().then((s) => {
   jiraState = s.jira;
   features = { ...features, ...s.prefs.features };
   if (s.prefs.tasksView === 'matrix') view = 'matrix';
+  sel.shown = { ...s.prefs.shownStatuses };
   applyFeatures();
   homeDir = s.home;
   projects = s.projects;
   boardUrl = s.boardUrl;
+  boardPaste = s.boardPaste;
   pdata = { ...pdata, tickets: s.projectsData.tickets || [], at: s.projectsData.at || 0 };
   applyJira(s.jira);
   if (todos.length !== s.todos.length) saveTodos();

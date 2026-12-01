@@ -1,6 +1,7 @@
 'use strict';
 // Projects: an epic, a label, or a checklist of todos. Stored in ~/.ally/projects.json:
-//   { id, name, kind: 'epic' | 'label' | 'checklist', epic?, label?, due?, followed?, archived? }
+//   { id, name, kind: 'epic' | 'label' | 'checklist', epic?, label?, due?, followed?, archived?, artifact? }
+// `artifact` is the address of the project's own artifact, updated by Claude (artifact.js).
 // `id` is also the project's #name on the board page, so it stays fixed once made.
 // A checklist project's items are todos whose `project` is its id.
 // Shared by the renderer (as window.Projects), the main process and the tests.
@@ -48,18 +49,17 @@
     return 'on-track';
   }
 
+  // A project's items: its tickets, or its todos in the same shape.
+  function itemsOf(p, { tickets = [], todos = [] }) {
+    if (p.kind === 'epic') return tickets.filter((t) => t.parent === p.epic);
+    if (p.kind === 'label') return tickets.filter((t) => t.labels.includes(p.label));
+    return todos.filter((t) => t.project === p.id).map((t) => ({ summary: t.t, cat: t.s || (t.d ? 'done' : 'todo'), due: t.due, blocked: false }));
+  }
+
   // tickets: as jira.projectSearch gives them: { key, cat, labels, parent, blocked, due, assignee, summary }.
   function summarize(p, { tickets = [], todos = [] }, now) {
-    let items;
-    let epic = null;
-    if (p.kind === 'epic') {
-      epic = tickets.find((t) => t.key === p.epic) || null;
-      items = tickets.filter((t) => t.parent === p.epic);
-    } else if (p.kind === 'label') {
-      items = tickets.filter((t) => t.labels.includes(p.label));
-    } else {
-      items = todos.filter((t) => t.project === p.id).map((t) => ({ cat: t.s || (t.d ? 'done' : 'todo'), due: t.due, blocked: false }));
-    }
+    const items = itemsOf(p, { tickets, todos });
+    const epic = p.kind === 'epic' ? tickets.find((t) => t.key === p.epic) || null : null;
     const done = items.filter((t) => t.cat === 'done').length;
     const doing = items.filter((t) => t.cat === 'doing').length;
     const blocked = items.filter((t) => t.blocked && t.cat !== 'done').length;
@@ -67,8 +67,16 @@
     const openDues = items.filter((t) => t.cat !== 'done' && t.due).map((t) => t.due).sort();
     const due = p.due || epic?.due || (p.kind === 'label' ? openDues[openDues.length - 1] : null) || null;
     const s = { total: items.length, done, doing, blocked, due };
+    // How many are in each status, under the name Jira gives it.
+    const statuses = [];
+    for (const t of items) {
+      if (!t.status) continue;
+      const x = statuses.find((y) => y.name === t.status && y.cat === t.cat);
+      if (x) x.n++; else statuses.push({ name: t.status, cat: t.cat, n: 1 });
+    }
     return {
       ...s,
+      statuses,
       health: health(s, now),
       found: p.kind !== 'epic' || !!epic,
       title: epic?.summary || '',
@@ -93,12 +101,13 @@
     });
   }
 
-  // { key, summary, cat, labels, parent, due, blocked, assignee }: what projects need.
+  // { key, summary, status, cat, labels, parent, due, blocked, assignee }: what projects need.
   function ticketOf(i, { flaggedField = '', accountId = '' } = {}) {
     const f = i.fields || {};
     return {
       key: i.key,
       summary: f.summary || '',
+      status: f.status?.name || '',
       cat: CAT[f.status?.statusCategory?.key] || 'todo',
       labels: f.labels || [],
       parent: f.parent?.key || null,
@@ -144,19 +153,20 @@
     };
   }
 
-  // The board's own address, from what was pasted: https://claude.ai/artifact/<id>, nothing after.
+  // An artifact's own address, from what was pasted, nothing after its id:
+  // https://claude.ai/artifact/<id>, or the code/ and public/artifacts/ forms of it.
   function boardAddress(input) {
     let u;
     try { u = new URL(String(input || '').trim()); } catch { return ''; }
-    const m = /^\/artifact\/([A-Za-z0-9_-]+)\/?$/.exec(u.pathname);
-    return u.protocol === 'https:' && u.hostname === 'claude.ai' && m ? `https://claude.ai/artifact/${m[1]}` : '';
+    const m = /^(\/(?:code\/)?artifact\/[A-Za-z0-9_-]+|\/public\/artifacts\/[A-Za-z0-9_-]+)\/?$/.exec(u.pathname);
+    return u.protocol === 'https:' && u.host === 'claude.ai' && m ? `https://claude.ai${m[1]}` : '';
   }
 
   // Active projects first, by due date (none last), then name.
   const order = (list) => [...list].sort((a, b) => !!a.archived - !!b.archived ||
     (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
 
-  const api = { slug, jql, health, summarize, order, daysUntil, initials, isBlocked, ticketOf, connectorPage, canonical, boardData, boardAddress };
+  const api = { slug, jql, health, itemsOf, summarize, order, daysUntil, initials, isBlocked, ticketOf, connectorPage, canonical, boardData, boardAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Projects = api;
 })(this);

@@ -19,7 +19,8 @@ every Monday, to catch advisories published since. Dependabot proposes updates w
 ## How Ally handles your data
 
 - No telemetry. Ally talks to Jira (or Atlassian's MCP server) only when you open a list or
-  press refresh, and to Anthropic only when plan limits are on.
+  press refresh or Update board, and to Anthropic only when plan limits are on (Plan with
+  Claude and Update board open your own Claude Code).
 - Secrets (Jira API token, Atlassian refresh token) are encrypted with the system keychain
   in `~/.ally/jira.json` (mode 600). Linux without a keyring stores them as plain text, and
   the settings say so. The widget's page never receives a token.
@@ -32,4 +33,7 @@ every Monday, to catch advisories published since. Dependabot proposes updates w
 - Plan with Claude passes a ticket's text, which other people write, to Claude. Without a
   ticket skill Claude starts in plan mode, so nothing changes without your approval; still
   read what it proposes.
+- Update board passes ticket and project titles to Claude as data, in a session that starts in
+  an empty folder (`~/.ally/artifacts`) and in the mode that asks before acting. The address
+  must be an artifact's on claude.ai.
 - Commands (terminals, git, osascript) get their arguments without a shell.

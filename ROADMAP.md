@@ -114,8 +114,17 @@ Option A of `docs/next-steps.html`, chosen by you.
   sign-in), priority sent by the name this site's tickets use most. Shown at once, put back
   with a notice if Jira refuses. Logic in `src/matrix.js`.
 
-Next: release 0.1.0 on npm, then Phase 7 (focus: top Do now task in the compact bar, a
+Next: Phase 7 (focus: top Do now task in the compact bar, a
 #matrix view on the board, first-run screen for the optional parts).
+
+## 0.2.0 (1 Dec 2026)
+
+- Jira statuses are each project's own workflow, in its board's column order; filter by status.
+- Epic and label progress fixed with Atlassian sign-in (its compact view hid status
+  categories and parents; Ally asks for the full view).
+- Update board works with any claude.ai artifact, through a Claude Code session
+  (`src/artifact.js`); a project can have its own. Ally's own board keeps the paste,
+  chosen by right-click on Update board. Open board button.
 
 ## Security review (27 Nov 2026)
 
